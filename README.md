@@ -94,7 +94,8 @@ The tool will:
 2. Convert to MP3 (192 kbps)
 3. Extract video metadata (title, uploader)
 4. Download video thumbnail and embed as cover art
-5. Save the file with ID3 tags to your output directory
+5. Fill the comment tag with the video link, YouTube details (channel, upload date, views, likes, tags and more) and the full description
+6. Save the file with ID3 tags to your output directory
 
 Example output:
 ```

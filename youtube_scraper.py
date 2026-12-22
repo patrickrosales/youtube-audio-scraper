@@ -266,6 +266,17 @@ class YouTubeAudioScraper:
                         "description": description,
                         "video_url": video_url,
                         "video_id": video_id,
+                        # Original YouTube values, kept separate from the editable title/artist
+                        "youtube_title": info.get("title"),
+                        "channel": info.get("channel") or info.get("uploader"),
+                        "channel_handle": info.get("uploader_id"),
+                        "channel_url": info.get("channel_url") or info.get("uploader_url"),
+                        "subscriber_count": info.get("channel_follower_count"),
+                        "upload_date": self._format_date(info.get("upload_date")),
+                        "like_count": info.get("like_count"),
+                        "comment_count": info.get("comment_count"),
+                        "categories": info.get("categories"),
+                        "tags": info.get("tags"),
                     }
 
                 # Find the converted MP3 file
@@ -349,6 +360,51 @@ class YouTubeAudioScraper:
         return f"{minutes}:{seconds:02d}"
 
     @staticmethod
+    def _format_date(date: str) -> str:
+        """Format a yt-dlp YYYYMMDD date as YYYY-MM-DD."""
+        if not date or len(date) != 8:
+            return date
+        return f"{date[:4]}-{date[4:6]}-{date[6:]}"
+
+    @classmethod
+    def _build_comment(cls, metadata: dict) -> str:
+        """
+        Build the comment tag: video link first, then YouTube details, then the description.
+        Fields YouTube didn't provide are left out.
+        """
+        def count(key):
+            value = metadata.get(key)
+            return f"{value:,}" if value is not None else None
+
+        channel = metadata.get("channel")
+        handle = metadata.get("channel_handle")
+        if channel and handle:
+            channel = f"{channel} ({handle})"
+
+        duration = metadata.get("duration")
+
+        details = [
+            ("Title", metadata.get("youtube_title")),
+            ("Channel", channel),
+            ("Channel URL", metadata.get("channel_url")),
+            ("Subscribers", count("subscriber_count")),
+            ("Uploaded", metadata.get("upload_date")),
+            ("Duration", cls._format_duration(duration) if duration else None),
+            ("Views", count("view_count")),
+            ("Likes", count("like_count")),
+            ("Comments", count("comment_count")),
+            ("Category", ", ".join(metadata.get("categories") or [])),
+            ("Tags", ", ".join(metadata.get("tags") or [])),
+            ("Video ID", metadata.get("video_id")),
+        ]
+
+        lines = [metadata["video_url"]] if metadata.get("video_url") else []
+        lines += [f"{label}: {value}" for label, value in details if value]
+
+        sections = ["\n".join(lines), metadata.get("description")]
+        return "\n\n".join(section for section in sections if section)
+
+    @staticmethod
     def _sanitize_filename(filename: str) -> str:
         r"""
         Sanitize filename by removing only truly invalid characters.
@@ -394,9 +450,10 @@ class YouTubeAudioScraper:
             if metadata.get("year"):
                 id3.add(TYER(encoding=3, text=metadata["year"]))
 
-            # Add description/comments (iTunes compatible)
-            if metadata.get("description"):
-                id3.add(COMM(encoding=3, lang="eng", desc="", text=metadata["description"]))
+            # Add video link, YouTube details and description as comment (iTunes compatible)
+            comment = self._build_comment(metadata)
+            if comment:
+                id3.add(COMM(encoding=3, lang="eng", desc="", text=comment))
 
             # Add video URL/webpage (iTunes may or may not display)
             if metadata.get("video_url"):
@@ -434,8 +491,8 @@ class YouTubeAudioScraper:
                 metadata_parts.append(f"Duration='{duration_str}'")
             if metadata.get('video_url'):
                 metadata_parts.append("URL: Added")
-            if metadata.get('description'):
-                metadata_parts.append("Description: Added")
+            if comment:
+                metadata_parts.append("Comment: Added")
             if cover_added:
                 metadata_parts.append("Cover: Yes")
 

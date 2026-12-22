@@ -231,6 +231,20 @@ The following fields are available in metadata and can be used in templates:
 | `view_count` | Total views as number | "1234567890" |
 | `video_id` | YouTube video ID | "dQw4w9WgXcQ" |
 | `video_url` | Full YouTube video URL | "https://www.youtube.com/watch?v=dQw4w9WgXcQ" |
+| `youtube_title` | Original video title, unaffected by rules or edits | "Never Gonna Give You Up" |
+| `channel` | Original channel name, unaffected by rules or edits | "Rick Astley" |
+| `channel_handle` | Channel handle | "@RickAstleyYT" |
+| `channel_url` | Channel link | "https://www.youtube.com/channel/..." |
+| `subscriber_count` | Channel subscribers | "4000000" |
+| `upload_date` | Upload date | "2009-10-25" |
+| `like_count` | Likes | "18000000" |
+| `comment_count` | Comments | "2400000" |
+| `categories` | List of categories | "['Music']" |
+| `tags` | List of video tags | "['rick astley', 'music']" |
+
+### Comment Tag
+
+The MP3 comment always starts with the video link and YouTube details, followed by the description. `description_template` and interactive description edits only change the description part. Details YouTube doesn't provide are left out.
 
 ## Tips
 
