@@ -275,9 +275,9 @@ class YouTubeAudioScraper:
 
                 source_mp3 = mp3_files[0]
                 # Use YouTube video title as filename, preserving special characters
-                output_filename = f"{metadata['title']}.mp3"
-                # Sanitize filename to remove only truly invalid characters
-                output_filename = self._sanitize_filename(output_filename)
+                # Sanitize the title before adding the extension so trailing dots are stripped
+                safe_title = self._sanitize_filename(metadata["title"]) or "audio"
+                output_filename = f"{safe_title}.mp3"
                 output_path = self.output_dir / output_filename
 
                 # Move file to output directory
@@ -358,10 +358,10 @@ class YouTubeAudioScraper:
         # Characters that are invalid in filenames on most filesystems
         invalid_chars = r'[\/<>:*?"|\x00-\x1f]'
         sanitized = re.sub(invalid_chars, "", filename)
-        # Remove leading/trailing spaces and dots
-        sanitized = sanitized.strip(". ")
         # Collapse multiple spaces into one
         sanitized = re.sub(r"\s+", " ", sanitized)
+        # Remove leading/trailing spaces and dots
+        sanitized = sanitized.strip(". ")
         return sanitized
 
     def add_metadata(self, mp3_path: str, metadata: dict):

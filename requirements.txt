@@ -1,4 +1,4 @@
-yt-dlp==2025.10.22
+yt-dlp[default]>=2026.12.12
 mutagen==1.46.0
 requests==2.32.3
 tqdm==4.66.2
