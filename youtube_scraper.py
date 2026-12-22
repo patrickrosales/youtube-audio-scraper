@@ -6,13 +6,14 @@ import json
 import logging
 import os
 import re
+import shutil
 import sys
 import tempfile
-import requests
-from contextlib import contextmanager
+import time
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse
 
+import requests
 import yt_dlp
 from mutagen.id3 import ID3, APIC, TIT2, TPE1, TALB, TYER, TXXX, COMM, WOAR
 
@@ -25,8 +26,11 @@ logger = logging.getLogger(__name__)
 
 # Constants
 DEFAULT_AUDIO_BITRATE = 320
-THUMBNAIL_CHUNK_SIZE = 8192
 THUMBNAIL_TIMEOUT = 10
+# YouTube intermittently rejects stream URLs with a 403. Each retry requests new URLs.
+FORBIDDEN_RETRY_DELAYS = (2, 5, 10)
+# yt-dlp needs a JavaScript runtime for full YouTube support, and only enables Deno by default
+JS_RUNTIMES = {"deno": {}, "node": {}}
 
 
 class MetadataEditor:
@@ -207,11 +211,6 @@ class YouTubeAudioScraper:
 
         # Use temp directory for temporary files
         with tempfile.TemporaryDirectory() as temp_dir:
-            output_template = os.path.join(temp_dir, "%(title)s.%(ext)s")
-
-            # Reset postproc flag for this download
-            self.postproc_started = False
-
             ydl_opts = {
                 "format": "bestaudio/best",
                 "postprocessors": [
@@ -221,7 +220,7 @@ class YouTubeAudioScraper:
                         "preferredquality": DEFAULT_AUDIO_BITRATE,
                     }
                 ],
-                "outtmpl": output_template,
+                "js_runtimes": JS_RUNTIMES,
                 "quiet": False,
                 "no_warnings": False,
                 "progress_hooks": [self._progress_hook],
@@ -230,57 +229,56 @@ class YouTubeAudioScraper:
             metadata = {}
 
             try:
-                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                    logger.info(f"Downloading: {url}")
-                    info = ydl.extract_info(url, download=True)
+                logger.info(f"Downloading: {url}")
+                info, download_dir = self._extract_with_retry(url, ydl_opts, temp_dir)
 
-                    # Extract year from upload_date or release_date
-                    year = None
-                    if info.get("upload_date"):
-                        # upload_date is in YYYYMMDD format
-                        year = info.get("upload_date")[:4]
-                    elif info.get("release_date"):
-                        # release_date is in YYYY-MM-DD format
-                        year = info.get("release_date").split("-")[0]
+                # Extract year from upload_date or release_date
+                year = None
+                if info.get("upload_date"):
+                    # upload_date is in YYYYMMDD format
+                    year = info.get("upload_date")[:4]
+                elif info.get("release_date"):
+                    # release_date is in YYYYMMDD format
+                    year = info.get("release_date")[:4]
 
-                    # Get video ID for consistent thumbnail URL
-                    video_id = info.get("id")
-                    # YouTube thumbnail URL format: https://img.youtube.com/vi/VIDEO_ID/maxresdefault.jpg
-                    thumbnail_url = f"https://img.youtube.com/vi/{video_id}/maxresdefault.jpg" if video_id else None
+                # Get video ID for consistent thumbnail URL
+                video_id = info.get("id")
+                # YouTube thumbnail URL format: https://img.youtube.com/vi/VIDEO_ID/maxresdefault.jpg
+                thumbnail_url = f"https://img.youtube.com/vi/{video_id}/maxresdefault.jpg" if video_id else None
 
-                    # Extract additional metadata
-                    duration = info.get("duration")  # Duration in seconds
-                    view_count = info.get("view_count")
-                    description = info.get("description", "")
+                # Extract additional metadata
+                duration = info.get("duration")  # Duration in seconds
+                view_count = info.get("view_count")
+                description = info.get("description", "")
 
-                    # Build video URL
-                    video_url = f"https://www.youtube.com/watch?v={video_id}" if video_id else None
+                # Build video URL
+                video_url = f"https://www.youtube.com/watch?v={video_id}" if video_id else None
 
-                    metadata = {
-                        "title": info.get("title", "Unknown"),
-                        "artist": info.get("uploader", "Unknown"),
-                        "thumbnail": thumbnail_url,
-                        "year": year,
-                        "duration": duration,
-                        "view_count": view_count,
-                        "description": description,
-                        "video_url": video_url,
-                        "video_id": video_id,
-                        # Original YouTube values, kept separate from the editable title/artist
-                        "youtube_title": info.get("title"),
-                        "channel": info.get("channel") or info.get("uploader"),
-                        "channel_handle": info.get("uploader_id"),
-                        "channel_url": info.get("channel_url") or info.get("uploader_url"),
-                        "subscriber_count": info.get("channel_follower_count"),
-                        "upload_date": self._format_date(info.get("upload_date")),
-                        "like_count": info.get("like_count"),
-                        "comment_count": info.get("comment_count"),
-                        "categories": info.get("categories"),
-                        "tags": info.get("tags"),
-                    }
+                metadata = {
+                    "title": info.get("title", "Unknown"),
+                    "artist": info.get("uploader", "Unknown"),
+                    "thumbnail": thumbnail_url,
+                    "year": year,
+                    "duration": duration,
+                    "view_count": view_count,
+                    "description": description,
+                    "video_url": video_url,
+                    "video_id": video_id,
+                    # Original YouTube values, kept separate from the editable title/artist
+                    "youtube_title": info.get("title"),
+                    "channel": info.get("channel") or info.get("uploader"),
+                    "channel_handle": info.get("uploader_id"),
+                    "channel_url": info.get("channel_url") or info.get("uploader_url"),
+                    "subscriber_count": info.get("channel_follower_count"),
+                    "upload_date": self._format_date(info.get("upload_date")),
+                    "like_count": info.get("like_count"),
+                    "comment_count": info.get("comment_count"),
+                    "categories": info.get("categories"),
+                    "tags": info.get("tags"),
+                }
 
                 # Find the converted MP3 file
-                mp3_files = list(Path(temp_dir).glob("*.mp3"))
+                mp3_files = list(Path(download_dir).glob("*.mp3"))
                 if not mp3_files:
                     raise RuntimeError("No MP3 file generated")
 
@@ -291,13 +289,46 @@ class YouTubeAudioScraper:
                 output_filename = f"{safe_title}.mp3"
                 output_path = self.output_dir / output_filename
 
-                # Move file to output directory
-                source_mp3.rename(output_path)
+                # Move file to output directory (works across drives, unlike rename)
+                shutil.move(source_mp3, output_path)
                 return str(output_path), metadata
 
             except yt_dlp.utils.DownloadError as e:
-                logger.error(f"Failed to download video: {e}")
-                raise RuntimeError(f"Failed to download video: {e}")
+                message = f"Failed to download video: {e}"
+                if self._is_forbidden(e):
+                    message += (
+                        "\nYouTube kept refusing the download. Update yt-dlp and try again: "
+                        f'{sys.executable} -m pip install -U "yt-dlp[default]"'
+                    )
+                raise RuntimeError(message) from e
+
+    @staticmethod
+    def _is_forbidden(error: Exception) -> bool:
+        """Check whether a yt-dlp error was caused by an HTTP 403."""
+        return "HTTP Error 403" in str(error)
+
+    def _extract_with_retry(self, url: str, ydl_opts: dict, temp_dir: str) -> tuple[dict, str]:
+        """
+        Download with yt-dlp, starting over with a new session when YouTube returns a 403.
+        Returns tuple of (info_dict, download_dir).
+        """
+        for attempt, delay in enumerate((*FORBIDDEN_RETRY_DELAYS, None), start=1):
+            # A separate folder per attempt stops partial files being resumed from a dead URL
+            download_dir = os.path.join(temp_dir, str(attempt))
+            opts = {**ydl_opts, "outtmpl": os.path.join(download_dir, "%(title)s.%(ext)s")}
+            self.postproc_started = False
+
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    return ydl.extract_info(url, download=True), download_dir
+            except yt_dlp.utils.DownloadError as e:
+                if delay is None or not self._is_forbidden(e):
+                    raise
+                logger.warning(
+                    f"YouTube returned a 403, retrying in {delay}s "
+                    f"(retry {attempt} of {len(FORBIDDEN_RETRY_DELAYS)})"
+                )
+                time.sleep(delay)
 
     def _progress_hook(self, d: dict):
         """Progress hook for yt-dlp downloads and postprocessing."""

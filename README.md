@@ -13,8 +13,9 @@ A command-line tool to extract audio from YouTube videos and save as MP3 files w
 
 ## Requirements
 
-- Python 3.7+
+- Python 3.11+
 - FFmpeg (for audio conversion)
+- Node.js 22+ or Deno 2.3+ (yt-dlp uses it to unlock YouTube formats)
 - Internet connection
 
 ## Installation
@@ -91,7 +92,7 @@ python youtube_scraper.py "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s" -o
 
 The tool will:
 1. Download the best available audio quality
-2. Convert to MP3 (192 kbps)
+2. Convert to MP3 (320 kbps)
 3. Extract video metadata (title, uploader)
 4. Download video thumbnail and embed as cover art
 5. Fill the comment tag with the video link, YouTube details (channel, upload date, views, likes, tags and more) and the full description
@@ -110,14 +111,16 @@ Metadata added: Title='Video Title', Artist='Channel Name'
 
 ### HTTP Error 403: Forbidden
 
-This typically means YouTube has blocked yt-dlp due to signature extraction issues.
+YouTube sometimes refuses a download link even though the video is fine. The tool handles this by requesting new links and retrying up to 3 times.
 
-**Solution:** Update yt-dlp to the latest version:
-```bash
-pip install --upgrade yt-dlp
-```
+If it still fails:
 
-YouTube frequently updates their access controls. If the error persists, try using browser cookies for authentication.
+1. Update yt-dlp, since YouTube changes its access controls often:
+   ```bash
+   pip install --upgrade "yt-dlp[default]"
+   ```
+2. Check that Node.js 22+ or Deno 2.3+ is installed. A "No supported JavaScript runtime" warning means neither was found.
+3. Turn off any VPN or proxy, since YouTube blocks many of their addresses.
 
 ### FFmpeg Not Found
 
@@ -142,7 +145,6 @@ Public videos work without authentication. For age-restricted content, you may n
 - **yt-dlp** - YouTube video downloader
 - **mutagen** - Audio metadata (ID3 tags)
 - **requests** - HTTP library for downloading cover art
-- **tqdm** - Progress bar display
 
 ## License
 
